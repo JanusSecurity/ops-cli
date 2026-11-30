@@ -43,7 +43,7 @@ jobs:
         id: existing
         run: |
           version=$(ruby -r ./lib/ops/version.rb -e 'puts Ops::VERSION')
-          if gem search '^ops-cli$' --remote --all | grep -q -E "ops-cli \(([^)]*, )?${version//./\\.}(,|\))"; then
+          if gem search '^ops-cli$' --remote --all --prerelease | grep -q -E "ops-cli \(([^)]*, )?${version//./\\.}(,|\))"; then
             echo "published=true" >> "$GITHUB_OUTPUT"
             echo "ops-cli $version is already on rubygems.org; nothing to do" | tee -a "$GITHUB_STEP_SUMMARY"
           else

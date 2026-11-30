@@ -41,8 +41,12 @@ lives in that repo. Plain Ruby: option parsing is the standard library's
 
 ```ruby
 # Gemfile
-gem "ops-cli"
+gem "ops-cli", "~> 1.0.0.pre"
 ```
+
+Until 1.0.0 is out, releases are prereleases (`1.0.0.pre.N`), which Bundler
+only picks up when the requirement names one, as above; it also takes 1.0.0
+and later 1.0.x when they come.
 
 Then:
 

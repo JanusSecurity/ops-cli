@@ -28,7 +28,7 @@ jobs:
         run: |
           current=$(ruby -r ./lib/ops/version.rb -e 'puts Ops::VERSION')
           echo "Current version: $current"
-          if gem search '^ops-cli$' --remote --all | grep -q -E "ops-cli \(([^)]*, )?${current//./\\.}(,|\))"; then
+          if gem search '^ops-cli$' --remote --all --prerelease | grep -q -E "ops-cli \(([^)]*, )?${current//./\\.}(,|\))"; then
             echo "::error::ops-cli $current is already on rubygems.org; bump lib/ops/version.rb"
             exit 1
           fi
