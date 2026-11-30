@@ -1,0 +1,134 @@
+# frozen_string_literal: true
+
+require "stringio"
+
+RSpec.describe Ops::Shell do
+  describe ".capture" do
+    it "returns stdout for a successful command" do
+      expect(described_class.capture("echo", "hi")).to eq("hi\n")
+    end
+
+    it "feeds stdin into the command when given" do
+      expect(described_class.capture("cat", stdin: "hello")).to eq("hello")
+    end
+
+    it "runs a lone string as a program name, never as a shell command line" do
+      # Through a shell this would run and exit 1; run directly there's no such program.
+      expect { described_class.capture("true; false") }.to raise_error(Errno::ENOENT)
+      expect(described_class.capture("echo", "$HOME; false")).to eq("$HOME; false\n")
+    end
+
+    it "refuses an empty command" do
+      expect { described_class.capture }.to raise_error(ArgumentError, /no command/)
+    end
+
+    it "raises Shell::Error on non-zero exit" do
+      expect { described_class.capture("false") }.to raise_error(Ops::Shell::Error)
+    end
+
+    it "passes a leading Hash to the command as environment, and keeps it out of the error" do
+      expect(described_class.capture({ "FOO" => "bar" }, "sh", "-c", "echo $FOO")).to eq("bar\n")
+
+      expect { described_class.capture({ "SECRET" => "hunter2" }, "sh", "-c", "false") }
+        .to raise_error(Ops::Shell::Error) do |e|
+          expect(e.message).not_to include("hunter2")
+          expect(e.command).to eq(["sh", "-c", "false"])
+        end
+    end
+
+    it "captures stderr into the error" do
+      expect { described_class.capture("sh", "-c", "echo oops >&2; false") }
+        .to raise_error(Ops::Shell::Error) { |e| expect(e.stderr).to include("oops") }
+    end
+  end
+
+  describe ".run" do
+    it "returns nil on success" do
+      expect(described_class.run("true")).to be_nil
+    end
+
+    it "raises Shell::Error on non-zero exit" do
+      expect { described_class.run("false") }.to raise_error(Ops::Shell::Error)
+    end
+
+    it "runs a lone string as a program name in both modes" do
+      expect { described_class.run("true; false") }.to raise_error(Errno::ENOENT)
+      expect { described_class.run("true; false", display: true) }.to raise_error(Errno::ENOENT)
+    end
+
+    it "passes a leading Hash to the command as environment" do
+      expect(described_class.run({ "FOO" => "bar" }, "sh", "-c", "test \"$FOO\" = bar")).to be_nil
+      expect(described_class.run({ "FOO" => "bar" }, "sh", "-c", "test \"$FOO\" = bar", display: true)).to be_nil
+    end
+
+    it "feeds stdin into the command when given" do
+      expect(described_class.run("sh", "-c", "grep -q hello", stdin: "hello\n")).to be_nil
+    end
+
+    context "with display: true" do
+      around do |example|
+        @captured_stdout = StringIO.new
+        @captured_stderr = StringIO.new
+        original_stdout = $stdout
+        original_stderr = $stderr
+        $stdout = @captured_stdout
+        $stderr = @captured_stderr
+        example.run
+      ensure
+        $stdout = original_stdout
+        $stderr = original_stderr
+      end
+
+      it "writes stdout to $stdout in real time" do
+        described_class.run("echo", "visible", display: true)
+        expect(@captured_stdout.string).to include("visible")
+      end
+
+      it "writes stderr to $stderr and captures it for the error" do
+        expect { described_class.run("sh", "-c", "echo oops >&2; false", display: true) }
+          .to raise_error(Ops::Shell::Error) { |e| expect(e.stderr).to include("oops") }
+        expect(@captured_stderr.string).to include("oops")
+      end
+
+      it "raises ArgumentError when combined with stdin" do
+        expect { described_class.run("cat", display: true, stdin: "x") }
+          .to raise_error(ArgumentError, /stdin/)
+      end
+    end
+  end
+
+  describe Ops::Shell::Error do
+    # The status capture3 returns: $? in this thread is unrelated (capture3 waits on its own
+    # thread), and would be whatever an earlier example last ran here, or nil.
+    let(:status) { Open3.capture3("false").last }
+
+    it "names the program, not its arguments, and the exit status" do
+      err = described_class.new(command: ["foo", "--token=hunter2"], stdout: "", stderr: "", status: status)
+      expect(err.message).to eq("`foo` exited #{status.exitstatus}")
+      expect(err.command).to eq(["foo", "--token=hunter2"])
+    end
+
+    it "takes the program from a [program, argv0] first element" do
+      err = described_class.new(command: [["foo", "argv0"], "x"], stdout: "", stderr: "", status: status)
+      expect(err.message).to start_with("`foo` exited")
+    end
+
+    it "appends stderr to the message when present" do
+      err = described_class.new(command: ["foo"], stdout: "", stderr: "  bad thing  ", status: status)
+      expect(err.message).to include("bad thing")
+    end
+
+    it "omits stderr suffix when stderr is empty or whitespace" do
+      err = described_class.new(command: ["foo"], stdout: "", stderr: "   ", status: status)
+      expect(err.message).to eq("`foo` exited #{status.exitstatus}")
+    end
+
+    it "exposes command/stdout/stderr/status as attributes" do
+      err = described_class.new(command: ["cmd"], stdout: "out", stderr: "err", status: status)
+      expect(err.command).to eq(["cmd"])
+      expect(err.stdout).to eq("out")
+      expect(err.stderr).to eq("err")
+      expect(err.status).to eq(status)
+    end
+  end
+end

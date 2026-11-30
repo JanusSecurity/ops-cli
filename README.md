@@ -3,8 +3,8 @@
 A small framework for repo-local operational CLIs. Drop the gem into a
 project, write task classes under `ops/tasks/`, and `bin/ops` becomes the
 single entry-point for build/deploy/console/whatever-else operational work
-lives in that repo. Plain Ruby: option parsing is the standard library's
-`OptionParser`, and the only runtime dependency is `cli-ui`, for prompts.
+lives in that repo. Plain Ruby with no runtime dependencies: option parsing is
+the standard library's `OptionParser`.
 
 ## What's in the box
 
@@ -41,8 +41,12 @@ lives in that repo. Plain Ruby: option parsing is the standard library's
 
 ```ruby
 # Gemfile
-gem "ops-cli"
+gem "ops-cli", "~> 1.0.0.pre"
 ```
+
+Until 1.0.0 is out, releases are prereleases (`1.0.0.pre.N`), which Bundler
+only picks up when the requirement names one, as above; it also takes 1.0.0
+and later 1.0.x when they come.
 
 Then:
 
@@ -151,6 +155,35 @@ class Ops::Tasks::Deploy < TenantTask
 end
 ```
 
+## Interactive tasks
+
+ops-cli doesn't prompt for anything itself, but a task that needs to ask
+(a confirmation before something destructive, a password that mustn't echo)
+can use [cli-ui](https://github.com/Shopify/cli-ui). Add it to the consuming
+repo's Gemfile:
+
+```ruby
+gem "cli-ui", "~> 2.7"
+```
+
+and in the task:
+
+```ruby
+require "cli/ui"
+
+def call
+  return unless CLI::UI::Prompt.confirm("Remove tenant #{name}?", default: false)
+
+  password = CLI::UI::Prompt.ask_password("New password:")
+  # ...
+end
+```
+
+Its `Prompt` (`ask`, `ask_password`, `confirm`, `ask` with `options:`) and
+`Spinner` primitives fit tasks well. Its framing (`CLI::UI::Frame.open`) and
+inline `{{color:...}}` formatting are a bigger visual layer, best left out so
+task output stays plain and readable in logs.
+
 ## Where tasks are discovered
 
 The `ops/` directory in the consuming repo — containing `lib/` (eager-loaded
@@ -177,12 +210,3 @@ bundle install
 bundle exec rspec
 bundle exec rubocop
 ```
-
-Every change is a pull request to `main`; its checks (`lint`, the `test`
-matrix, `version-check`) are required by the `main` ruleset
-(`.github/rulesets/`, applied with `bin/apply-rulesets`). A merge that bumps
-`lib/ops/version.rb` is a release: the publish workflow pushes the gem to
-rubygems.org (trusted publishing, no stored key) and tags the commit
-`v<version>`; the `release-tags` ruleset then keeps that tag from being moved
-or deleted. A merge that doesn't bump the version (a Dependabot update)
-publishes nothing.

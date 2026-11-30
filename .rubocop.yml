@@ -1,0 +1,47 @@
+inherit_from:
+- .rubocop/goodcop-base.yml
+
+AllCops:
+  TargetRubyVersion: 3.3
+  NewCops: enable
+  Exclude:
+  - 'vendor/**/*'
+  - 'pkg/**/*'
+  - 'tmp/**/*'
+  - 'Gemfile'
+  - 'Gemfile.lock'
+  - 'Rakefile'
+
+# Match the house style used across the Janus repos.
+Style/RedundantReturn:
+  Enabled: false
+Style/StringLiterals:
+  Enabled: false
+Layout/SpaceInsideArrayLiteralBrackets:
+  Enabled: false
+Style/TrailingCommaInArrayLiteral:
+  Enabled: false
+Layout/MultilineArrayLineBreaks:
+  Enabled: false
+Style/HashSyntax:
+  Enabled: false
+Style/ObjectThen:
+  Enabled: false
+Style/WhileUntilDo:
+  Enabled: false
+Style/StringConcatenation:
+  Enabled: false
+Style/AccessModifierDeclarations:
+  Enabled: false
+Layout/MultilineAssignmentLayout:
+  Enabled: false
+Style/TrailingCommaInHashLiteral:
+  Enabled: false
+Lint/DuplicateRegexpCharacterClassElement:
+  Enabled: false
+
+# Spec files have longer describe blocks and heredocs by nature.
+Metrics/BlockLength:
+  Exclude:
+  - 'spec/**/*'
+  - '*.gemspec'

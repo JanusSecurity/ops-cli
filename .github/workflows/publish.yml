@@ -1,0 +1,90 @@
+name: Publish
+
+# Releases are opt-in. A merge to main publishes only if its pull request was labelled `release`
+# (version-check made sure such a pull request bumps lib/ops/version.rb to a new version); any
+# other merge, Dependabot's included, publishes nothing. Run it by hand (Actions → Publish → Run
+# workflow, on main) to publish main's version if it isn't out yet: a forgotten label, a failed run.
+#
+# A release: `rake release` (bundler's gem tasks, through rubygems/release-gem) builds the gem,
+# tags the commit v<version>, pushes the tag, and pushes the gem to rubygems.org with a sigstore
+# attestation of where it was built.
+#
+# Trusted publishing: rubygems.org trusts this workflow file, in this repo, in the rubygems
+# environment, and hands it a short-lived token over OIDC. No API key is stored anywhere.
+# The rubygems environment only deploys from main (Settings → Environments), so no other branch
+# or workflow can publish. The release-tags ruleset then keeps the v<version> tag from being moved
+# or deleted.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: rubygems
+    permissions:
+      contents: write # push the v<version> tag
+      id-token: write # trusted publishing: the OIDC token rubygems.org exchanges for a push key
+      pull-requests: read # which pull request a merge came from, and its labels
+
+    steps:
+      - name: A release?
+        id: wanted
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = workflow_dispatch ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "run by hand: publishing main's version if it isn't out yet"
+            exit 0
+          fi
+          pr=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" \
+            --jq '[.[] | select(.merged_at != null)][0] // empty | "\(.number) \([.labels[].name] | index("release") != null)"')
+          number=${pr%% *}
+          if [ "${pr##* }" = true ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "#$number is labelled release: publishing"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "${number:+#$number }not labelled release: nothing to publish" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.wanted.outputs.release == 'true'
+        with:
+          persist-credentials: false
+
+      - name: Set up Ruby
+        if: steps.wanted.outputs.release == 'true'
+        uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+
+      # A safety net behind the label: never try to push a version that's already out.
+      - name: Already published?
+        id: existing
+        if: steps.wanted.outputs.release == 'true'
+        run: |
+          version=$(ruby -r ./lib/ops/version.rb -e 'puts Ops::VERSION')
+          if gem search '^ops-cli$' --remote --all --prerelease | grep -q -E "ops-cli \(([^)]*, )?${version//./\\.}(,|\))"; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "ops-cli $version is already on rubygems.org; nothing to do" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            echo "releasing ops-cli $version"
+          fi
+
+      # owner: the rubygems.org account that owns the gem, needed only for the very first push
+      # (the gem is created then, through the pending trusted publisher). RUBYGEMS_OWNER_ID, a
+      # variable of the rubygems environment: not a secret, just an ID; no effect once the gem exists.
+      - name: Release
+        if: steps.wanted.outputs.release == 'true' && steps.existing.outputs.published != 'true'
+        uses: rubygems/release-gem@2654a0fe0dc39725c07fe84d7fe863a084f2424e # v1.5.0
+        with:
+          owner: ${{ vars.RUBYGEMS_OWNER_ID }}

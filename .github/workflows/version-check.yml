@@ -1,8 +1,16 @@
 name: Version Check
 
+# Releases are opt-in: a pull request labelled `release` publishes when it merges, and nothing
+# else does. This check keeps lib/ops/version.rb honest about that:
+#   - labelled release: the version must go up, to one that isn't on rubygems.org yet;
+#   - not labelled:     the version must stay what main has, so main's version is always the
+#                       last release and nobody bumps it without releasing.
+# Re-runs when labels change, so labelling an open pull request is enough.
+
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -10,26 +18,46 @@ permissions:
 jobs:
   version-check:
     runs-on: ubuntu-latest
-    # A person's pull request releases, so it must bump the version. A bot's (Dependabot) doesn't
-    # release: publish skips a version that's already out.
-    if: github.event.pull_request.draft == false && github.event.pull_request.user.type != 'Bot'
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
         with:
           ruby-version: '3.4'
 
-      # rubygems.org needs no credentials to search. The anchored pattern keeps a gem whose name
-      # merely starts with ops-cli from matching.
-      - name: Check version bump
+      - name: Main's version
+        run: git fetch --quiet --depth=1 https://github.com/${{ github.repository }}.git "${{ github.base_ref }}"
+
+      # rubygems.org needs no credentials to search. --prerelease, as 1.0.0.pre.N versions are
+      # hidden otherwise; the pattern matches the exact version in the list, not a prefix of one.
+      - name: Check the version
+        env:
+          RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'release') }}
         run: |
-          current=$(ruby -r ./lib/ops/version.rb -e 'puts Ops::VERSION')
-          echo "Current version: $current"
-          if gem search '^ops-cli$' --remote | grep -q "ops-cli ($current)"; then
-            echo "::error::ops-cli $current is already on rubygems.org; bump lib/ops/version.rb"
+          version_of() { ruby -e 'puts STDIN.read[/VERSION = "([^"]+)"/, 1]'; }
+          current=$(version_of < lib/ops/version.rb)
+          base=$(git show FETCH_HEAD:lib/ops/version.rb 2>/dev/null | version_of || true)
+          echo "main: ${base:-(none yet)}, this pull request: $current, labelled release: $RELEASE"
+
+          if [ "$RELEASE" != true ]; then
+            if [ "$current" != "$base" ]; then
+              echo "::error::the version changes (${base:-none} -> $current) but the pull request isn't labelled release: label it to release, or leave lib/ops/version.rb as main has it"
+              exit 1
+            fi
+            echo "not a release: version unchanged at $current"
+            exit 0
+          fi
+
+          if [ -n "$base" ] && ! ruby -e 'exit Gem::Version.new(ARGV[0]) > Gem::Version.new(ARGV[1])' "$current" "$base"; then
+            echo "::error::labelled release, but $current isn't newer than main's $base: bump lib/ops/version.rb"
             exit 1
           fi
-          echo "ops-cli $current is new"
+          if gem search '^ops-cli$' --remote --all --prerelease | grep -q -E "ops-cli \(([^)]*, )?${current//./\\.}(,|\))"; then
+            echo "::error::ops-cli $current is already on rubygems.org: bump lib/ops/version.rb"
+            exit 1
+          fi
+          echo "release of ops-cli $current: new"
