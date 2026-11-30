@@ -26,11 +26,8 @@ Gem::Specification.new do |spec|
   spec.executables = ["ops"]
   spec.require_paths = ["lib"]
 
-  # Interactive layer for tasks (masked input, selections, spinners).
-  # Restrict use to Prompt/Spinner primitives — avoid CLI::UI::Frame.open and
-  # "{{green:foo}}" inline format strings (DSL-flavored layers we don't want
-  # leaking through the codebase).
-  spec.add_dependency "cli-ui", "~> 2.7"
+  # No runtime dependencies: the standard library is enough. Tasks that want interactive prompts
+  # add cli-ui themselves (see the README).
 
   spec.add_development_dependency "rake", "~> 13.0" # the Rakefile: `rake release` in publish.yml
   spec.add_development_dependency "rspec", "~> 3.13"

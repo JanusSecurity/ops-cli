@@ -3,8 +3,8 @@
 A small framework for repo-local operational CLIs. Drop the gem into a
 project, write task classes under `ops/tasks/`, and `bin/ops` becomes the
 single entry-point for build/deploy/console/whatever-else operational work
-lives in that repo. Plain Ruby: option parsing is the standard library's
-`OptionParser`, and the only runtime dependency is `cli-ui`, for prompts.
+lives in that repo. Plain Ruby with no runtime dependencies: option parsing is
+the standard library's `OptionParser`.
 
 ## What's in the box
 
@@ -154,6 +154,35 @@ class Ops::Tasks::Deploy < TenantTask
   end
 end
 ```
+
+## Interactive tasks
+
+ops-cli doesn't prompt for anything itself, but a task that needs to ask
+(a confirmation before something destructive, a password that mustn't echo)
+can use [cli-ui](https://github.com/Shopify/cli-ui). Add it to the consuming
+repo's Gemfile:
+
+```ruby
+gem "cli-ui", "~> 2.7"
+```
+
+and in the task:
+
+```ruby
+require "cli/ui"
+
+def call
+  return unless CLI::UI::Prompt.confirm("Remove tenant #{name}?", default: false)
+
+  password = CLI::UI::Prompt.ask_password("New password:")
+  # ...
+end
+```
+
+Its `Prompt` (`ask`, `ask_password`, `confirm`, `ask` with `options:`) and
+`Spinner` primitives fit tasks well. Its framing (`CLI::UI::Frame.open`) and
+inline `{{color:...}}` formatting are a bigger visual layer, best left out so
+task output stays plain and readable in logs.
 
 ## Where tasks are discovered
 
