@@ -1,0 +1,61 @@
+name: Publish
+
+# A push to main whose lib/ops/version.rb isn't on rubygems.org yet is a release:
+# `rake release` (bundler's gem tasks, through rubygems/release-gem) builds the gem, tags the
+# commit v<version>, pushes the tag, and pushes the gem to rubygems.org with a sigstore
+# attestation of where it was built. A push that doesn't bump the version (a Dependabot merge)
+# publishes nothing.
+#
+# Trusted publishing: rubygems.org trusts this workflow file, in this repo, in the rubygems
+# environment, and hands it a short-lived token over OIDC. No API key is stored anywhere.
+# The rubygems environment only deploys from main (Settings → Environments), so no other branch
+# or workflow can publish. The release-tags ruleset then keeps the v<version> tag from being moved
+# or deleted.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: rubygems
+    permissions:
+      contents: write # push the v<version> tag
+      id-token: write # trusted publishing: the OIDC token rubygems.org exchanges for a push key
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+
+      - name: Already published?
+        id: existing
+        run: |
+          version=$(ruby -r ./lib/ops/version.rb -e 'puts Ops::VERSION')
+          if gem search '^ops-cli$' --remote --all | grep -q -E "ops-cli \(([^)]*, )?${version//./\\.}(,|\))"; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "ops-cli $version is already on rubygems.org; nothing to do" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            echo "releasing ops-cli $version"
+          fi
+
+      # owner: the rubygems.org account that owns the gem, needed only for the very first push
+      # (the gem is created then, through the pending trusted publisher). A repository variable,
+      # RUBYGEMS_OWNER_ID: not a secret, just an ID; it has no effect once the gem exists.
+      - name: Release
+        if: steps.existing.outputs.published != 'true'
+        uses: rubygems/release-gem@2654a0fe0dc39725c07fe84d7fe863a084f2424e # v1.5.0
+        with:
+          owner: ${{ vars.RUBYGEMS_OWNER_ID }}
