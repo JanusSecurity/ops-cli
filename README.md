@@ -210,12 +210,3 @@ bundle install
 bundle exec rspec
 bundle exec rubocop
 ```
-
-Every change is a pull request to `main`; its checks (`lint`, the `test`
-matrix, `version-check`) are required by the `main` ruleset
-(`.github/rulesets/`, applied with `bin/apply-rulesets`). A merge that bumps
-`lib/ops/version.rb` is a release: the publish workflow pushes the gem to
-rubygems.org (trusted publishing, no stored key) and tags the commit
-`v<version>`; the `release-tags` ruleset then keeps that tag from being moved
-or deleted. A merge that doesn't bump the version (a Dependabot update)
-publishes nothing.
