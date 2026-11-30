@@ -1,0 +1,35 @@
+name: Version Check
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  version-check:
+    runs-on: ubuntu-latest
+    # A person's pull request releases, so it must bump the version. A bot's (Dependabot) doesn't
+    # release: publish skips a version that's already out.
+    if: github.event.pull_request.draft == false && github.event.pull_request.user.type != 'Bot'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+        with:
+          ruby-version: '3.4'
+
+      # rubygems.org needs no credentials to search. The anchored pattern keeps a gem whose name
+      # merely starts with ops-cli from matching.
+      - name: Check version bump
+        run: |
+          current=$(ruby -r ./lib/ops/version.rb -e 'puts Ops::VERSION')
+          echo "Current version: $current"
+          if gem search '^ops-cli$' --remote | grep -q "ops-cli ($current)"; then
+            echo "::error::ops-cli $current is already on rubygems.org; bump lib/ops/version.rb"
+            exit 1
+          fi
+          echo "ops-cli $current is new"

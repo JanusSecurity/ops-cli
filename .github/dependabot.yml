@@ -1,0 +1,16 @@
+# Keeps the SHA-pinned actions current (Dependabot updates the SHA and the version comment
+# together) and the gem constraints. Its pull requests don't bump the gem's version, so they
+# don't release: version-check skips bots, and publish skips a version that's already out.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: bundler
+    directory: /
+    schedule:
+      interval: weekly

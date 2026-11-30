@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Applies .github/rulesets/*.json to this repo on GitHub, creating each ruleset or updating the
+# one with the same name, so what's enforced is what's in git. Needs a token that can administer
+# the repo (gh auth; repository admin).
+#
+#   bin/apply-rulesets [--prune] [OWNER/REPO]     (default: JanusSecurity/ops-cli)
+#
+#   --prune  also delete rulesets on GitHub that are no longer in git (removing a file here is
+#            how a ruleset is retired; without --prune it stays enforced on GitHub)
+#
+# main: every change is a squash-merged pull request whose checks (ci.yml's lint and test matrix,
+# version-check) passed; nobody bypasses it. Each check must report on every pull request, from
+# GitHub Actions (integration 15368); a check renamed in a workflow but not here leaves every
+# merge waiting. release-tags: a v* tag, once pushed by the publish workflow, can't be moved or
+# deleted, so a tag always means exactly the commit that was released.
+set -euo pipefail
+
+prune=false
+if [[ "${1:-}" == --prune ]]; then prune=true; shift; fi
+repo=${1:-JanusSecurity/ops-cli}
+dir="$(cd "$(dirname "$0")/.." && pwd)/.github/rulesets"
+
+declare -A wanted=()
+for file in "$dir"/*.json; do
+  name=$(jq -r .name "$file")
+  wanted[$name]=1
+  id=$(gh api "repos/$repo/rulesets" --jq ".[] | select(.name == \"$name\") | .id")
+  if [[ -n "$id" ]]; then
+    gh api -X PUT "repos/$repo/rulesets/$id" --input "$file" > /dev/null
+    echo "updated: $name"
+  else
+    gh api -X POST "repos/$repo/rulesets" --input "$file" > /dev/null
+    echo "created: $name"
+  fi
+done
+
+while IFS=$'\t' read -r id name; do
+  [[ -z "$id" || -n "${wanted[$name]:-}" ]] && continue
+  if $prune; then
+    gh api -X DELETE "repos/$repo/rulesets/$id" > /dev/null
+    echo "deleted: $name (no longer in git)"
+  else
+    echo "not in git (still enforced; --prune deletes it): $name"
+  fi
+done < <(gh api "repos/$repo/rulesets" --jq '.[] | [.id, .name] | @tsv')
