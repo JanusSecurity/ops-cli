@@ -55,9 +55,6 @@ bundle install
 bundle binstubs ops-cli   # creates ./bin/ops
 ```
 
-The gem was first published as `janus-ops`; `require "janus_ops"` still
-works, as an alias for `require "ops/cli"`.
-
 ## Writing tasks
 
 Tasks live under `ops/tasks/` in the consuming repo. Each file defines a class
