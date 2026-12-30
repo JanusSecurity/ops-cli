@@ -103,6 +103,33 @@ RSpec.describe Ops::Shell do
       expect(described_class.run("sh", "-c", "grep -q hello", stdin: "hello\n")).to be_nil
     end
 
+    context "with out:" do
+      it "streams stdout to a file, byte for byte" do
+        Tempfile.create do |file|
+          described_class.run("head", "-c", "3000000", "/dev/urandom", out: file)
+          expect(File.size(file.path)).to eq(3_000_000)
+        end
+        Tempfile.create do |file|
+          described_class.run("printf", '\\377\\000\\nend', out: file)
+          expect(File.binread(file.path)).to eq("\xFF\x00\nend".b)
+        end
+      end
+
+      it "still raises with stderr when the command fails" do
+        expect { described_class.run("sh", "-c", "echo part; echo oops >&2; false", out: StringIO.new) }
+          .to raise_error(Ops::Shell::Error, /oops/)
+      end
+
+      it "raises when the output can't be written, without waiting on the command" do
+        full = File.open("/dev/full", "w")
+        Timeout.timeout(5) { expect { described_class.run("yes", out: full) }.to raise_error(Errno::ENOSPC) }
+      end
+
+      it "refuses a path" do
+        expect { described_class.run("true", out: "dump.pgdump") }.to raise_error(ArgumentError, /takes an IO/)
+      end
+    end
+
     context "with display: true" do
       around do |example|
         @captured_stdout = StringIO.new
@@ -126,6 +153,12 @@ RSpec.describe Ops::Shell do
         expect { described_class.run("sh", "-c", "echo oops >&2; false", display: true) }
           .to raise_error(Ops::Shell::Error) { |e| expect(e.stderr).to include("oops") }
         expect(@captured_stderr.string).to include("oops")
+      end
+
+      it "shows only stderr when stdout goes to out:" do
+        out = StringIO.new
+        described_class.run("sh", "-c", "echo data; echo progress >&2", display: true, out: out)
+        expect([out.string, @captured_stdout.string, @captured_stderr.string]).to eq(["data\n", "", "progress\n"])
       end
 
       it "feeds stdin, from a String or an IO, while showing the output" do

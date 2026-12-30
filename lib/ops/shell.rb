@@ -6,7 +6,7 @@ module Ops
   # Thin uniform wrapper around shell execution. Two functions, split by
   # caller intent:
   #
-  #   Ops::Shell.run(*cmd, display: false, stdin: nil, chdir: nil)
+  #   Ops::Shell.run(*cmd, display: false, stdin: nil, out: nil, chdir: nil)
   #     Side effect. Operator either watches output (display: true) or runs
   #     silent. Returns nil. Raises Ops::Shell::Error on non-zero.
   #
@@ -15,7 +15,9 @@ module Ops
   #
   # stdin: is what the command reads, a String or an IO; an IO is streamed, so
   # a file of any size (or $stdin) can be fed through. Without it the command
-  # reads nothing. chdir: is the directory the command runs in.
+  # reads nothing. out: is an IO the command's stdout is streamed to instead,
+  # byte for byte; display: true then shows only stderr. chdir: is the
+  # directory the command runs in.
   #
   # Stderr is captured in every mode so Ops::Shell::Error always carries the
   # tool's actual diagnostic — callers don't need to hand-roll stderr capture
@@ -29,9 +31,11 @@ module Ops
   # error's message names the program only; see Error.
   module Shell
     class << self
-      def run(*cmd, display: false, stdin: nil, chdir: nil)
-        out, err = display ? [$stdout, $stderr] : []
-        execute(cmd, stdin:, chdir:, out:, err:)
+      def run(*cmd, display: false, stdin: nil, out: nil, chdir: nil)
+        raise ArgumentError, "out: takes an IO, not #{out.class}" if out && !out.respond_to?(:write)
+
+        shown_out, shown_err = display ? [$stdout, $stderr] : []
+        execute(cmd, stdin:, chdir:, out:, shown_out:, shown_err:)
         nil
       end
 
@@ -55,16 +59,20 @@ module Ops
       end
 
       # Runs the command and returns its stdout, having raised if it failed.
-      # With out: and err:, each line also goes there as it arrives.
-      def execute(cmd, stdin:, chdir:, out: nil, err: nil)
+      # With shown_out: and shown_err:, each line also goes there as it arrives;
+      # with out:, stdout goes there and nowhere else.
+      def execute(cmd, stdin:, chdir:, out: nil, shown_out: nil, shown_err: nil)
         env, argv = split_env(cmd)
         options = chdir ? { chdir: chdir.to_s } : {}
         stdout, stderr, status, unfed = Open3.popen3(env, *direct(argv), **options) do |i, o, e, process|
           feeder = Thread.new { feed(stdin, i) }
-          readers = [Thread.new { read(o, out) }, Thread.new { read(e, err) }]
-          results = [*readers.map(&:value), process.value, feeder[:error]]
-          feeder.kill # still waiting for input, if the command finished without reading all of it
-          results
+          readers = [
+            reader { out ? copy(o, out) : read(o, shown_out) },
+            reader { read(e, shown_err) }
+          ]
+          [*readers.map(&:value), process.value, feeder[:error]]
+        ensure
+          feeder&.kill # still waiting for input, if the command finished without reading all of it
         end
 
         raise_error!(argv, stdout, stderr, status) unless status.success?
@@ -83,6 +91,16 @@ module Ops
         Thread.current[:error] = e
       ensure
         pipe.close
+      end
+
+      # A thread whose error is raised by #value, without Ruby also printing it.
+      def reader(&)
+        Thread.new(&).tap { |thread| thread.report_on_exception = false }
+      end
+
+      def copy(stream, out)
+        IO.copy_stream(stream, out)
+        ""
       end
 
       def read(stream, display)
