@@ -17,6 +17,10 @@ module Ops
       parsed positional help_text
     ].freeze
 
+    OPTION_SETTINGS = %i[type default desc aliases].freeze
+    OPTION_TYPES = [nil, :string, :numeric, :boolean].freeze
+    ARGUMENT_TYPES = [nil, :string, :numeric].freeze
+
     attr_writer :usage
     attr_accessor :description
     attr_reader :declarations
@@ -39,6 +43,7 @@ module Ops
 
     def argument(name, desc: nil, type: nil, default: nil, optional: false, many: false)
       check_name!(name)
+      check_type!(name, type, ARGUMENT_TYPES)
       raise ArgumentError, "Already an option: :#{name}" if @declarations.key?(name)
 
       @positionals.declare(name, desc:, type:, default:, optional:, many:)
@@ -47,6 +52,9 @@ module Ops
 
     def declare(name, **opts)
       check_name!(name)
+      check_type!(name, opts[:type], OPTION_TYPES)
+      unknown = opts.keys - OPTION_SETTINGS
+      raise ArgumentError, "Unknown settings for option :#{name}: #{unknown.join(', ')}" if unknown.any?
       raise ArgumentError, "Already an argument: :#{name}" if @positionals.key?(name)
 
       @declarations[name] = opts
@@ -89,6 +97,12 @@ module Ops
 
     def check_name!(name)
       raise ArgumentError, "Reserved name: :#{name}" if RESERVED_NAMES.include?(name)
+    end
+
+    def check_type!(name, type, known)
+      return if known.include?(type)
+
+      raise ArgumentError, "Unknown type for :#{name}: #{type.inspect} (known: #{known.compact.map(&:inspect).join(', ')})"
     end
 
     def option_parser

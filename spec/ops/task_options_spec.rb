@@ -9,6 +9,14 @@ RSpec.describe Ops::TaskOptions do
       expect(task_options.declarations).to eq(dry_run: { type: :boolean, default: false })
     end
 
+    it "refuses a setting or type it doesn't know, naming it" do
+      expect { task_options.declare(:clean, defualt: true) }
+        .to raise_error(ArgumentError, "Unknown settings for option :clean: defualt")
+      expect { task_options.declare(:clean, type: :bolean) }
+        .to raise_error(ArgumentError, "Unknown type for :clean: :bolean (known: :string, :numeric, :boolean)")
+      expect { task_options.argument(:count, type: :boolean) }.to raise_error(ArgumentError, /Unknown type for :count/)
+    end
+
     it "returns self for chaining" do
       expect(task_options.declare(:foo)).to be(task_options)
     end

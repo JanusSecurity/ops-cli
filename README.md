@@ -154,10 +154,12 @@ option. The flag is the name with underscores turned into dashes:
 |---|---|
 | `type: :boolean` | `--[no-]name`; the value is `true` or `false` |
 | `type: :numeric` | `--name=VALUE`, converted with `Integer()` |
-| no `type` | `--name=VALUE`, a string |
+| no `type`, or `type: :string` | `--name=VALUE`, a string |
 | `default:` | the value when the flag isn't given (otherwise `nil`) |
 | `desc:` | the flag's line in `bin/ops <cmd> --help` |
 | `aliases:` | extra flag spellings, e.g. `["-n"]` |
+
+Any other setting or type raises when the option is declared.
 
 Nested namespaces become colon names automatically:
 
