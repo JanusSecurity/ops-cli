@@ -12,6 +12,8 @@ end
 
 require_relative "version"
 require_relative "task_result"
+require_relative "usage_error"
+require_relative "positionals"
 require_relative "task_options"
 require_relative "task"
 require_relative "arguments"

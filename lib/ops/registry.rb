@@ -31,7 +31,7 @@ module Ops
     end
 
     def entries
-      @entries ||= {}.tap { |reg| collect_tasks(Tasks, [], reg) }
+      @entries ||= {}.tap { |reg| collect_tasks(Tasks, reg) }
     end
 
     def load_tasks!
@@ -40,26 +40,16 @@ module Ops
       Dir.glob(tasks_root.join("**", "*.rb")).each { |path| require path }
     end
 
-    def collect_tasks(mod, path, reg)
+    def collect_tasks(mod, reg)
       mod.constants.each do |sym|
         const = mod.const_get(sym)
 
         if const.is_a?(Class) && const < Ops::Task
-          name = (path + [sym.to_s]).map { |s| kebab_case(s) }.join(":")
-          reg[name] = const
+          reg[const.command_name] = const
         elsif const.is_a?(Module)
-          collect_tasks(const, path + [sym.to_s], reg)
+          collect_tasks(const, reg)
         end
       end
-    end
-
-    # Module path components join with ":" (the namespace separator); each
-    # CamelCase component becomes lower-kebab inside its own segment. So
-    # Ops::Tasks::Secrets::RotateMaster → "secrets:rotate-master".
-    def kebab_case(str)
-      str.gsub(/([A-Z]+)([A-Z][a-z])/, '\1-\2')
-        .gsub(/([a-z\d])([A-Z])/, '\1-\2')
-        .downcase
     end
   end
 end

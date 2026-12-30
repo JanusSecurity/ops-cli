@@ -81,6 +81,56 @@ RSpec.describe Ops::Runner do
       end
     end
 
+    context "with a task that declares its arguments" do
+      let(:sealing_task) do
+        <<~RUBY
+          module Ops
+            module Tasks
+              module Secrets
+                class AppKeys < Ops::Task
+                  desc "Seal a tenant's app keys"
+
+                  def task_options
+                    opts.argument :tenant, desc: "Tenant name"
+                  end
+
+                  def call
+                    puts "sealing \#{opts.tenant}"
+                  end
+                end
+              end
+            end
+          end
+        RUBY
+      end
+
+      it "shows the usage line with a usage error, and doesn't run the task" do
+        with_ops_root("secrets/app_keys.rb" => sealing_task) do |dir|
+          expect {
+            expect(run(["secrets:app-keys"], dir)).to eq(1)
+          }.to output("ERROR: TENANT is required\nUsage: bin/ops secrets:app-keys TENANT\n").to_stderr
+            .and output("").to_stdout
+        end
+      end
+
+      [
+        ["help", "secrets:app-keys"], ["secrets:app-keys", "help"], ["secrets:app-keys", "demo", "--help"]
+      ].each do |argv|
+        it "shows its help for `#{argv.join(' ')}`" do
+          with_ops_root("secrets/app_keys.rb" => sealing_task) do |dir|
+            expect { run(argv, dir) }
+              .to output(%r{Usage: bin/ops secrets:app-keys TENANT\n.*TENANT  Tenant name}m).to_stdout
+          end
+        end
+      end
+
+      it "points to per-task help from the task list" do
+        with_ops_root("secrets/app_keys.rb" => sealing_task) do |dir|
+          expect { run([], dir) }.to output(%r{Run `bin/ops help COMMAND`}).to_stdout
+        end
+      end
+    end
+
     it "returns 1 and prints the error when a task raises" do
       raising = <<~RUBY
         module Ops

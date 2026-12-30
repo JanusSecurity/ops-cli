@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require "stringio"
+require "tempfile"
+require "timeout"
+require "tmpdir"
 
 RSpec.describe Ops::Shell do
   describe ".capture" do
@@ -10,6 +13,41 @@ RSpec.describe Ops::Shell do
 
     it "feeds stdin into the command when given" do
       expect(described_class.capture("cat", stdin: "hello")).to eq("hello")
+    end
+
+    it "streams stdin from an IO, whatever its size" do
+      Tempfile.create do |file|
+        file.binmode
+        file.write("\xFF\x00\n".b * 500_000)
+        file.rewind
+        expect(described_class.capture("wc", "-c", stdin: file).strip).to eq("1500000")
+      end
+    end
+
+    it "gives the command empty input when there's no stdin" do
+      expect(described_class.capture("cat")).to eq("")
+    end
+
+    it "doesn't wait for input the command never reads" do
+      reader, writer = IO.pipe # never written to nor closed
+      Timeout.timeout(5) { expect(described_class.capture("echo", "done", stdin: reader)).to eq("done\n") }
+      expect(described_class.capture("true", stdin: "x" * 1_000_000)).to eq("")
+    ensure
+      [reader, writer].each(&:close)
+    end
+
+    it "raises when the input can't be read to its end, even if the command succeeds" do
+      broken = Object.new
+      def broken.read(*) = raise(IOError, "disk gone")
+      def broken.readpartial(*) = raise(IOError, "disk gone")
+      expect { described_class.capture("cat", stdin: broken) }.to raise_error(IOError, "disk gone")
+    end
+
+    it "runs in chdir: when given" do
+      Dir.mktmpdir do |dir|
+        expect(described_class.capture("pwd", "-P", chdir: dir).chomp).to eq(File.realpath(dir))
+        expect(described_class.capture("pwd", "-P", chdir: Pathname.new(dir)).chomp).to eq(File.realpath(dir))
+      end
     end
 
     it "runs a lone string as a program name, never as a shell command line" do
@@ -24,6 +62,12 @@ RSpec.describe Ops::Shell do
 
     it "raises Shell::Error on non-zero exit" do
       expect { described_class.capture("false") }.to raise_error(Ops::Shell::Error)
+      expect { described_class.capture("sh", "-c", "echo part; false") }
+        .to raise_error(Ops::Shell::Error) { |e| expect(e.stdout).to eq("part\n") }
+    end
+
+    it "returns text, not raw bytes" do
+      expect(described_class.capture("echo", "✓ café")).to eq("✓ café\n")
     end
 
     it "passes a leading Hash to the command as environment, and keeps it out of the error" do
@@ -65,6 +109,42 @@ RSpec.describe Ops::Shell do
       expect(described_class.run("sh", "-c", "grep -q hello", stdin: "hello\n")).to be_nil
     end
 
+    context "with out:" do
+      it "streams stdout to a file, byte for byte" do
+        Tempfile.create do |file|
+          described_class.run("head", "-c", "3000000", "/dev/urandom", out: file)
+          expect(File.size(file.path)).to eq(3_000_000)
+        end
+        Tempfile.create do |file|
+          described_class.run("printf", '\\377\\000\\nend', out: file)
+          expect(File.binread(file.path)).to eq("\xFF\x00\nend".b)
+        end
+      end
+
+      it "still raises with stderr when the command fails" do
+        expect { described_class.run("sh", "-c", "echo part; echo oops >&2; false", out: StringIO.new) }
+          .to raise_error(Ops::Shell::Error, /oops/)
+      end
+
+      it "raises when the output can't be written, without waiting on the command" do
+        full = File.open("/dev/full", "w")
+        Timeout.timeout(5) { expect { described_class.run("yes", out: full) }.to raise_error(Errno::ENOSPC) }
+      end
+
+      it "takes a file's path too" do
+        Dir.mktmpdir do |dir|
+          path = File.join(dir, "out.txt")
+          described_class.run("echo", "hi", out: path)
+          expect(File.read(path)).to eq("hi\n")
+        end
+      end
+    end
+
+    it "is silent by default" do
+      expect { described_class.run("sh", "-c", "echo out; echo err >&2") }
+        .to output("").to_stdout_from_any_process.and output("").to_stderr_from_any_process
+    end
+
     context "with display: true" do
       around do |example|
         @captured_stdout = StringIO.new
@@ -90,9 +170,23 @@ RSpec.describe Ops::Shell do
         expect(@captured_stderr.string).to include("oops")
       end
 
-      it "raises ArgumentError when combined with stdin" do
-        expect { described_class.run("cat", display: true, stdin: "x") }
-          .to raise_error(ArgumentError, /stdin/)
+      it "shows only stderr when stdout goes to out:" do
+        out = StringIO.new
+        described_class.run("sh", "-c", "echo data; echo progress >&2", display: true, out: out)
+        expect([out.string, @captured_stdout.string, @captured_stderr.string]).to eq(["data\n", "", "progress\n"])
+      end
+
+      it "feeds stdin, from a String or an IO, while showing the output" do
+        described_class.run("cat", display: true, stdin: "from a string\n")
+        described_class.run("cat", display: true, stdin: StringIO.new("from an io\n"))
+        expect(@captured_stdout.string).to eq("from a string\nfrom an io\n")
+      end
+
+      it "runs in chdir: when given" do
+        Dir.mktmpdir do |dir|
+          described_class.run("pwd", "-P", display: true, chdir: dir)
+          expect(@captured_stdout.string.chomp).to eq(File.realpath(dir))
+        end
       end
     end
   end

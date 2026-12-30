@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "open3"
+require_relative "shell"
 
 module Ops
   # Helpers for finding a tenant's running pod and exec'ing into it. Mix into
@@ -21,21 +21,21 @@ module Ops
     private
 
     # Return the name of the most-recently-created Running pod for the named
-    # release in the given namespace, or "" if none found.
+    # release in the given namespace, or "" if there is none. Raises
+    # Ops::Shell::Error if kubectl fails, so "none" always means it looked.
     #
-    # Uses Open3 with array-form args so kubectl receives each argument as a
-    # separate argv element — no shell interpolation, no command-injection
-    # surface even if values someday come from less-trusted input.
+    # Asks for every name and takes the last: kubectl treats the last item of
+    # an empty list (`.items[-1:]`) as an error.
     def find_pod(namespace:, release_name:)
-      stdout, _status = Open3.capture2(
+      names = Ops::Shell.capture(
         "kubectl", "get", "pods",
         "-n", namespace,
         "-l", "app.kubernetes.io/instance=#{release_name}",
         "--field-selector", "status.phase=Running",
         "--sort-by=.metadata.creationTimestamp",
-        "-o", "jsonpath={.items[-1:].metadata.name}"
+        "-o", "jsonpath={.items[*].metadata.name}"
       )
-      stdout.strip
+      names.split.last.to_s
     end
 
     # Replace the current process with `kubectl exec` against the named pod.

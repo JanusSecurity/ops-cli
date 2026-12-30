@@ -34,7 +34,7 @@ module Ops
       return task.show_help.then { 0 } if arguments.help_for_command?
 
       result = task.perform
-      return print_error(result.error).then { 1 } if result.failed?
+      return print_error(result.error, task).then { 1 } if result.failed?
 
       return 0
     end
@@ -69,10 +69,12 @@ module Ops
       entries.sort.each do |name, desc|
         puts "  bin/ops #{name.ljust(width)}  # #{desc}"
       end
+      puts "\nRun `bin/ops help COMMAND` for a command's arguments and options." if entries.any?
     end
 
-    def print_error(e)
+    def print_error(e, task)
       warn "ERROR: #{e.message}"
+      warn "Usage: bin/ops #{task.opts.usage}" if e.is_a?(UsageError) && task.opts.usage
     end
   end
 end

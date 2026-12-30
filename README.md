@@ -20,9 +20,13 @@ the standard library's `OptionParser`.
   (`successful`, `skipped`, `failed`).
 - **`Ops::PodExec`** — `kubectl`-based helpers (`find_pod`, `exec_in_pod`,
   `open_in_pod`) for tasks that need to land in a running pod.
-- **`Ops::Shell`** — `Shell.run(*cmd, display: false, stdin: nil)` for
-  side-effect commands; `Shell.capture(*cmd, stdin: nil)` for data-flow
-  commands. `cmd` is argv (program, then arguments), optionally after a Hash
+- **`Ops::Shell`** — `Shell.run(*cmd, display: false, stdin: nil, out:,
+  chdir: nil)` for side-effect commands: silent, or with their output live with
+  `display: true`; `out:` streams stdout to an IO or a file's path instead
+  (with `display: true` as well, stderr still shows live).
+  `Shell.capture(*cmd, stdin: nil, chdir: nil)` is for data-flow commands.
+  `stdin:` is a String or an IO, which is streamed, so a large file is fine;
+  `chdir:` is the directory to run in. `cmd` is argv (program, then arguments), optionally after a Hash
   of environment variables; the program is always run directly, never
   through a shell, so a lone string is a program name, not a command line.
   Both raise `Ops::Shell::Error` on non-zero exit, carrying `command`,
@@ -67,15 +71,15 @@ command name: each segment kebab-cased, joined with colons
 module Ops
   module Tasks
     class Build < Ops::Task
-      desc "build [TAG]", "Build and push the application image"
+      desc "Build and push the application image"
 
       def task_options
+        opts.argument :tag, default: "latest", desc: "Image tag (default latest)"
         opts.option :force_rebuild, type: :boolean, default: false
       end
 
       def call
-        tag = opts.positional.first || "latest"
-        # ...use opts.force_rebuild
+        # ...use opts.tag and opts.force_rebuild
       end
     end
   end
@@ -84,23 +88,62 @@ end
 
 Invoke it: `bin/ops build v1.2.3 --force-rebuild`.
 
-`desc` records the task's usage and summary (class-level metadata; used by
-`bin/ops` for the listing). `task_options` is the instance method where you
-declare options on `opts`. `call` is the work method (no args — read parsed
+`desc` records the task's summary, shown in the task list and its help. The
+usage line is built from the command name and what the task declares; to write
+it by hand (for either/or options, say), pass it first:
+`desc "deploy TENANT --from-branch BRANCH | --to-release", "Deploy a tenant"`.
+`task_options` is the instance method where you declare arguments and options
+on `opts`; a task with neither doesn't need it. `call` is the work method (no args — read parsed
 argv via `opts`); its return value is wrapped into a successful
 `Ops::TaskResult`. If `call` raises, the runner reports it and exits 1.
 Override `already_done?` (default `false`, no args) to short-circuit into a
 skipped result when the work has already been applied.
 
-Declared options are accessible as methods on `opts`: `opts.force_rebuild`
-returns the parsed value for `option :force_rebuild`. Positional args live at
-`opts.positional`. Typos raise `NoMethodError` rather than silently returning
+Declared arguments and options are methods on `opts`: `opts.tag` returns the
+value for `argument :tag`, `opts.force_rebuild` the one for
+`option :force_rebuild`. Typos raise `NoMethodError` rather than silently returning
 `nil`. Reserved names (the methods that already exist on `Ops::TaskOptions` —
 `parsed`, `positional`, `usage`, `description`, etc.) raise at declaration time.
 
-Arguments are checked before the task runs: an unrecognized flag fails the
-task (exit 1) before `already_done?` or `call`, even if the task never reads
-its options.
+The command line is checked before the task runs: an unrecognized flag, a
+missing or extra argument, or a value of the wrong type fails the task (exit 1)
+with its usage line, before `already_done?` or `call`, even if the task never
+reads its options. Raise `Ops::UsageError` for a check of your own that should
+show the usage line too.
+
+### Arguments
+
+`opts.argument NAME, **settings` declares one positional argument, in the order
+they're typed. It's required unless it's optional or has a default.
+
+| Setting | Effect |
+|---|---|
+| `desc:` | the argument's line in `bin/ops <cmd> --help` |
+| `optional: true` | may be left out; its value is then `nil` |
+| `default:` | may be left out; its value is then this |
+| `many: true` | takes one or more, as an array (`[]` if optional and left out) |
+| `type: :numeric` | converted with `Integer()` |
+
+A required argument can't follow an optional one, and nothing can follow a
+`many:`; both raise when declared.
+
+```ruby
+desc "Seal new keys into a tenant's secret group"
+
+def task_options
+  opts.argument :tenant, desc: "Tenant name"
+  opts.argument :key, many: true, desc: "Key names"
+end
+```
+
+```
+$ bin/ops secrets:add demo
+ERROR: KEY is required
+Usage: bin/ops secrets:add TENANT KEY [KEY...]
+```
+
+A task that declares no arguments accepts any and reads them from
+`opts.positional`, an array of everything typed that isn't a flag.
 
 ### Options
 
@@ -111,10 +154,12 @@ option. The flag is the name with underscores turned into dashes:
 |---|---|
 | `type: :boolean` | `--[no-]name`; the value is `true` or `false` |
 | `type: :numeric` | `--name=VALUE`, converted with `Integer()` |
-| no `type` | `--name=VALUE`, a string |
+| no `type`, or `type: :string` | `--name=VALUE`, a string |
 | `default:` | the value when the flag isn't given (otherwise `nil`) |
 | `desc:` | the flag's line in `bin/ops <cmd> --help` |
 | `aliases:` | extra flag spellings, e.g. `["-n"]` |
+
+Any other setting or type raises when the option is declared.
 
 Nested namespaces become colon names automatically:
 
@@ -124,8 +169,8 @@ ops/tasks/console/rails.rb  →  Ops::Tasks::Console::Rails  →  bin/ops consol
 
 ## Repo-specific base classes
 
-Layer your own base class on top of `Ops::Task` in `ops/lib/` to share options
-or helpers across tasks. Subclasses inherit their parent's options by calling
+Layer your own base class on top of `Ops::Task` in `ops/lib/` to share
+arguments, options or helpers across tasks. Subclasses inherit their parent's by calling
 `super` inside `task_options`; skip `super` to start fresh. Plain Ruby method
 override.
 
@@ -133,21 +178,22 @@ override.
 # ops/lib/tenant_task.rb
 class TenantTask < Ops::Task
   def task_options
+    opts.argument :tenant, desc: "Tenant name"
     opts.option :namespace, aliases: ["-n"]
   end
 end
 
 # ops/tasks/deploy.rb
 class Ops::Tasks::Deploy < TenantTask
-  desc "deploy NAME", "deploy a tenant"
+  desc "Deploy a tenant"
 
   def task_options
-    super                                        # inherits :namespace
+    super                                        # inherits :tenant and :namespace
     opts.option :dry_run, type: :boolean, default: false
   end
 
   def call
-    # opts.namespace and opts.dry_run are both available here
+    # opts.tenant, opts.namespace and opts.dry_run are all available here
   end
 end
 ```
@@ -197,8 +243,9 @@ Rakefile: treat it as running the repo's code.
 ## Top-level flags
 
 - `bin/ops` / `bin/ops --help` / `bin/ops -T` — list all commands
-- `bin/ops <cmd> --help` (or `-h`, or `help`) — per-command help: the task's
-  `desc` usage and description, then its options
+- `bin/ops help <cmd>` / `bin/ops <cmd> --help` (or `-h`) — per-command help:
+  usage, description, arguments and options. `--help` works anywhere on the
+  line, up to a bare `--`.
 
 ## Development
 
