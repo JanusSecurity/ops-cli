@@ -20,11 +20,11 @@ the standard library's `OptionParser`.
   (`successful`, `skipped`, `failed`).
 - **`Ops::PodExec`** — `kubectl`-based helpers (`find_pod`, `exec_in_pod`,
   `open_in_pod`) for tasks that need to land in a running pod.
-- **`Ops::Shell`** — `Shell.run(*cmd, display: false, stdin: nil, out: nil,
-  chdir: nil)` for side-effect commands, showing their output live with
-  `display: true`, or streaming stdout to an IO such as an open file with
-  `out:`;
-  `Shell.capture(*cmd, stdin: nil, chdir: nil)` for data-flow commands.
+- **`Ops::Shell`** — `Shell.run(*cmd, display: false, stdin: nil, out:,
+  chdir: nil)` for side-effect commands: silent, or with their output live with
+  `display: true`; `out:` streams stdout to an IO or a file's path instead
+  (with `display: true` as well, stderr still shows live).
+  `Shell.capture(*cmd, stdin: nil, chdir: nil)` is for data-flow commands.
   `stdin:` is a String or an IO, which is streamed, so a large file is fine;
   `chdir:` is the directory to run in. `cmd` is argv (program, then arguments), optionally after a Hash
   of environment variables; the program is always run directly, never

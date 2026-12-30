@@ -62,6 +62,12 @@ RSpec.describe Ops::Shell do
 
     it "raises Shell::Error on non-zero exit" do
       expect { described_class.capture("false") }.to raise_error(Ops::Shell::Error)
+      expect { described_class.capture("sh", "-c", "echo part; false") }
+        .to raise_error(Ops::Shell::Error) { |e| expect(e.stdout).to eq("part\n") }
+    end
+
+    it "returns text, not raw bytes" do
+      expect(described_class.capture("echo", "✓ café")).to eq("✓ café\n")
     end
 
     it "passes a leading Hash to the command as environment, and keeps it out of the error" do
@@ -125,9 +131,18 @@ RSpec.describe Ops::Shell do
         Timeout.timeout(5) { expect { described_class.run("yes", out: full) }.to raise_error(Errno::ENOSPC) }
       end
 
-      it "refuses a path" do
-        expect { described_class.run("true", out: "dump.pgdump") }.to raise_error(ArgumentError, /takes an IO/)
+      it "takes a file's path too" do
+        Dir.mktmpdir do |dir|
+          path = File.join(dir, "out.txt")
+          described_class.run("echo", "hi", out: path)
+          expect(File.read(path)).to eq("hi\n")
+        end
       end
+    end
+
+    it "is silent by default" do
+      expect { described_class.run("sh", "-c", "echo out; echo err >&2") }
+        .to output("").to_stdout_from_any_process.and output("").to_stderr_from_any_process
     end
 
     context "with display: true" do
