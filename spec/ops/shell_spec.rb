@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require "stringio"
+require "tempfile"
+require "timeout"
+require "tmpdir"
 
 RSpec.describe Ops::Shell do
   describe ".capture" do
@@ -10,6 +13,41 @@ RSpec.describe Ops::Shell do
 
     it "feeds stdin into the command when given" do
       expect(described_class.capture("cat", stdin: "hello")).to eq("hello")
+    end
+
+    it "streams stdin from an IO, whatever its size" do
+      Tempfile.create do |file|
+        file.binmode
+        file.write("\xFF\x00\n".b * 500_000)
+        file.rewind
+        expect(described_class.capture("wc", "-c", stdin: file).strip).to eq("1500000")
+      end
+    end
+
+    it "gives the command empty input when there's no stdin" do
+      expect(described_class.capture("cat")).to eq("")
+    end
+
+    it "doesn't wait for input the command never reads" do
+      reader, writer = IO.pipe # never written to nor closed
+      Timeout.timeout(5) { expect(described_class.capture("echo", "done", stdin: reader)).to eq("done\n") }
+      expect(described_class.capture("true", stdin: "x" * 1_000_000)).to eq("")
+    ensure
+      [reader, writer].each(&:close)
+    end
+
+    it "raises when the input can't be read to its end, even if the command succeeds" do
+      broken = Object.new
+      def broken.read(*) = raise(IOError, "disk gone")
+      def broken.readpartial(*) = raise(IOError, "disk gone")
+      expect { described_class.capture("cat", stdin: broken) }.to raise_error(IOError, "disk gone")
+    end
+
+    it "runs in chdir: when given" do
+      Dir.mktmpdir do |dir|
+        expect(described_class.capture("pwd", "-P", chdir: dir).chomp).to eq(File.realpath(dir))
+        expect(described_class.capture("pwd", "-P", chdir: Pathname.new(dir)).chomp).to eq(File.realpath(dir))
+      end
     end
 
     it "runs a lone string as a program name, never as a shell command line" do
@@ -90,9 +128,17 @@ RSpec.describe Ops::Shell do
         expect(@captured_stderr.string).to include("oops")
       end
 
-      it "raises ArgumentError when combined with stdin" do
-        expect { described_class.run("cat", display: true, stdin: "x") }
-          .to raise_error(ArgumentError, /stdin/)
+      it "feeds stdin, from a String or an IO, while showing the output" do
+        described_class.run("cat", display: true, stdin: "from a string\n")
+        described_class.run("cat", display: true, stdin: StringIO.new("from an io\n"))
+        expect(@captured_stdout.string).to eq("from a string\nfrom an io\n")
+      end
+
+      it "runs in chdir: when given" do
+        Dir.mktmpdir do |dir|
+          described_class.run("pwd", "-P", display: true, chdir: dir)
+          expect(@captured_stdout.string.chomp).to eq(File.realpath(dir))
+        end
       end
     end
   end

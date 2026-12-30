@@ -6,12 +6,16 @@ module Ops
   # Thin uniform wrapper around shell execution. Two functions, split by
   # caller intent:
   #
-  #   Ops::Shell.run(*cmd, display: false, stdin: nil)
+  #   Ops::Shell.run(*cmd, display: false, stdin: nil, chdir: nil)
   #     Side effect. Operator either watches output (display: true) or runs
   #     silent. Returns nil. Raises Ops::Shell::Error on non-zero.
   #
-  #   Ops::Shell.capture(*cmd, stdin: nil)
+  #   Ops::Shell.capture(*cmd, stdin: nil, chdir: nil)
   #     Data flow. Returns stdout. Raises Ops::Shell::Error on non-zero.
+  #
+  # stdin: is what the command reads, a String or an IO; an IO is streamed, so
+  # a file of any size (or $stdin) can be fed through. Without it the command
+  # reads nothing. chdir: is the directory the command runs in.
   #
   # Stderr is captured in every mode so Ops::Shell::Error always carries the
   # tool's actual diagnostic — callers don't need to hand-roll stderr capture
@@ -25,16 +29,14 @@ module Ops
   # error's message names the program only; see Error.
   module Shell
     class << self
-      def run(*cmd, display: false, stdin: nil)
-        env, argv = split_env(cmd)
-        display ? run_display(env, argv, stdin: stdin) : run_quiet(env, argv, stdin: stdin)
+      def run(*cmd, display: false, stdin: nil, chdir: nil)
+        out, err = display ? [$stdout, $stderr] : []
+        execute(cmd, stdin:, chdir:, out:, err:)
+        nil
       end
 
-      def capture(*cmd, stdin: nil)
-        env, argv = split_env(cmd)
-        stdout, stderr, status = capture3(env, argv, stdin)
-        raise_error!(argv, stdout, stderr, status) unless status.success?
-        stdout
+      def capture(*cmd, stdin: nil, chdir: nil)
+        execute(cmd, stdin:, chdir:)
       end
 
       private
@@ -52,36 +54,45 @@ module Ops
         [[program, program], *cmd.drop(1)]
       end
 
-      def run_quiet(env, cmd, stdin:)
-        stdout, stderr, status = capture3(env, cmd, stdin)
-        raise_error!(cmd, stdout, stderr, status) unless status.success?
-        nil
-      end
-
-      # popen3 with stdout tee'd to $stdout and stderr tee'd to $stderr —
-      # operator sees both live AND we keep a stderr buffer for the error.
-      def run_display(env, cmd, stdin:)
-        raise ArgumentError, 'display: true + stdin: not yet supported' if stdin
-
-        err_buf = String.new
-        status = Open3.popen3(env, *direct(cmd)) do |stdin_io, stdout_io, stderr_io, wait_thr|
-          stdin_io.close
-          out_t = Thread.new { stdout_io.each_line { |l| $stdout.write(l); $stdout.flush } }
-          err_t = Thread.new do
-            stderr_io.each_line { |l| $stderr.write(l); $stderr.flush; err_buf << l }
-          end
-          out_t.join
-          err_t.join
-          wait_thr.value
+      # Runs the command and returns its stdout, having raised if it failed.
+      # With out: and err:, each line also goes there as it arrives.
+      def execute(cmd, stdin:, chdir:, out: nil, err: nil)
+        env, argv = split_env(cmd)
+        options = chdir ? { chdir: chdir.to_s } : {}
+        stdout, stderr, status, unfed = Open3.popen3(env, *direct(argv), **options) do |i, o, e, process|
+          feeder = Thread.new { feed(stdin, i) }
+          readers = [Thread.new { read(o, out) }, Thread.new { read(e, err) }]
+          results = [*readers.map(&:value), process.value, feeder[:error]]
+          feeder.kill # still waiting for input, if the command finished without reading all of it
+          results
         end
 
-        raise_error!(cmd, '', err_buf, status) unless status.success?
-        nil
+        raise_error!(argv, stdout, stderr, status) unless status.success?
+        raise unfed if unfed
+
+        stdout
       end
 
-      def capture3(env, cmd, stdin)
-        argv = direct(cmd)
-        stdin ? Open3.capture3(env, *argv, stdin_data: stdin) : Open3.capture3(env, *argv)
+      # Writes the input to the command and closes it. An error reading it is kept for execute to
+      # raise: the command sees only that its input ended, and may well succeed on half of it.
+      def feed(input, pipe)
+        input.respond_to?(:read) ? IO.copy_stream(input, pipe) : pipe.write(input.to_s)
+      rescue Errno::EPIPE
+        nil # the command stopped reading
+      rescue => e
+        Thread.current[:error] = e
+      ensure
+        pipe.close
+      end
+
+      def read(stream, display)
+        return stream.read unless display
+
+        stream.each_line.with_object(+"") do |line, all|
+          display.write(line)
+          display.flush
+          all << line
+        end
       end
 
       def raise_error!(cmd, stdout, stderr, status)
