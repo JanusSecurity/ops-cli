@@ -25,6 +25,18 @@ RSpec.describe Ops::Task do
     end
   end
 
+  describe ".usage" do
+    it "is the command name when desc gives only a description" do
+      stub_const("Ops::Tasks::Secrets::RotateMaster", Class.new(described_class) { desc "Rotate it" })
+      expect(Ops::Tasks::Secrets::RotateMaster.usage).to eq("secrets:rotate-master")
+      expect(Ops::Tasks::Secrets::RotateMaster.task_description).to eq("Rotate it")
+    end
+
+    it "is what desc says when it gives both" do
+      expect(klass.usage).to eq("demo")
+    end
+  end
+
   describe "#perform" do
     it "parses options and runs call" do
       task = klass.new(["--greeting=hello"])

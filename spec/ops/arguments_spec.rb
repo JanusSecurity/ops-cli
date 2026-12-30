@@ -108,6 +108,22 @@ RSpec.describe Ops::Arguments do
     end
   end
 
+  describe "help COMMAND" do
+    let(:argv) { ["help", "deploy"] }
+
+    it "is help for that command, not the task list" do
+      expect(arguments.list_tasks?).to be false
+      expect(arguments.command_name).to eq("deploy")
+      expect(arguments.help_for_command?).to be true
+      expect(arguments.task_argv).to eq([])
+    end
+  end
+
+  it "takes --help anywhere before a bare --, and not after it" do
+    expect(described_class.new(["deploy", "demo", "--help"]).help_for_command?).to be true
+    expect(described_class.new(["deploy", "demo", "--", "--help"]).help_for_command?).to be false
+  end
+
   describe "#task_argv" do
     subject { arguments.task_argv }
 

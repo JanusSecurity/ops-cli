@@ -67,15 +67,15 @@ command name: each segment kebab-cased, joined with colons
 module Ops
   module Tasks
     class Build < Ops::Task
-      desc "build [TAG]", "Build and push the application image"
+      desc "Build and push the application image"
 
       def task_options
+        opts.argument :tag, default: "latest", desc: "Image tag (default latest)"
         opts.option :force_rebuild, type: :boolean, default: false
       end
 
       def call
-        tag = opts.positional.first || "latest"
-        # ...use opts.force_rebuild
+        # ...use opts.tag and opts.force_rebuild
       end
     end
   end
@@ -84,23 +84,62 @@ end
 
 Invoke it: `bin/ops build v1.2.3 --force-rebuild`.
 
-`desc` records the task's usage and summary (class-level metadata; used by
-`bin/ops` for the listing). `task_options` is the instance method where you
-declare options on `opts`. `call` is the work method (no args — read parsed
+`desc` records the task's summary, shown in the task list and its help. The
+usage line is built from the command name and what the task declares; to write
+it by hand (for either/or options, say), pass it first:
+`desc "deploy TENANT --from-branch BRANCH | --to-release", "Deploy a tenant"`.
+`task_options` is the instance method where you declare arguments and options
+on `opts`; a task with neither doesn't need it. `call` is the work method (no args — read parsed
 argv via `opts`); its return value is wrapped into a successful
 `Ops::TaskResult`. If `call` raises, the runner reports it and exits 1.
 Override `already_done?` (default `false`, no args) to short-circuit into a
 skipped result when the work has already been applied.
 
-Declared options are accessible as methods on `opts`: `opts.force_rebuild`
-returns the parsed value for `option :force_rebuild`. Positional args live at
-`opts.positional`. Typos raise `NoMethodError` rather than silently returning
+Declared arguments and options are methods on `opts`: `opts.tag` returns the
+value for `argument :tag`, `opts.force_rebuild` the one for
+`option :force_rebuild`. Typos raise `NoMethodError` rather than silently returning
 `nil`. Reserved names (the methods that already exist on `Ops::TaskOptions` —
 `parsed`, `positional`, `usage`, `description`, etc.) raise at declaration time.
 
-Arguments are checked before the task runs: an unrecognized flag fails the
-task (exit 1) before `already_done?` or `call`, even if the task never reads
-its options.
+The command line is checked before the task runs: an unrecognized flag, a
+missing or extra argument, or a value of the wrong type fails the task (exit 1)
+with its usage line, before `already_done?` or `call`, even if the task never
+reads its options. Raise `Ops::UsageError` for a check of your own that should
+show the usage line too.
+
+### Arguments
+
+`opts.argument NAME, **settings` declares one positional argument, in the order
+they're typed. It's required unless it's optional or has a default.
+
+| Setting | Effect |
+|---|---|
+| `desc:` | the argument's line in `bin/ops <cmd> --help` |
+| `optional: true` | may be left out; its value is then `nil` |
+| `default:` | may be left out; its value is then this |
+| `many: true` | takes one or more, as an array (`[]` if optional and left out) |
+| `type: :numeric` | converted with `Integer()` |
+
+A required argument can't follow an optional one, and nothing can follow a
+`many:`; both raise when declared.
+
+```ruby
+desc "Seal new keys into a tenant's secret group"
+
+def task_options
+  opts.argument :tenant, desc: "Tenant name"
+  opts.argument :key, many: true, desc: "Key names"
+end
+```
+
+```
+$ bin/ops secrets:add demo
+ERROR: KEY is required
+Usage: bin/ops secrets:add TENANT KEY [KEY...]
+```
+
+A task that declares no arguments accepts any and reads them from
+`opts.positional`, an array of everything typed that isn't a flag.
 
 ### Options
 
@@ -124,8 +163,8 @@ ops/tasks/console/rails.rb  →  Ops::Tasks::Console::Rails  →  bin/ops consol
 
 ## Repo-specific base classes
 
-Layer your own base class on top of `Ops::Task` in `ops/lib/` to share options
-or helpers across tasks. Subclasses inherit their parent's options by calling
+Layer your own base class on top of `Ops::Task` in `ops/lib/` to share
+arguments, options or helpers across tasks. Subclasses inherit their parent's by calling
 `super` inside `task_options`; skip `super` to start fresh. Plain Ruby method
 override.
 
@@ -133,21 +172,22 @@ override.
 # ops/lib/tenant_task.rb
 class TenantTask < Ops::Task
   def task_options
+    opts.argument :tenant, desc: "Tenant name"
     opts.option :namespace, aliases: ["-n"]
   end
 end
 
 # ops/tasks/deploy.rb
 class Ops::Tasks::Deploy < TenantTask
-  desc "deploy NAME", "deploy a tenant"
+  desc "Deploy a tenant"
 
   def task_options
-    super                                        # inherits :namespace
+    super                                        # inherits :tenant and :namespace
     opts.option :dry_run, type: :boolean, default: false
   end
 
   def call
-    # opts.namespace and opts.dry_run are both available here
+    # opts.tenant, opts.namespace and opts.dry_run are all available here
   end
 end
 ```
@@ -197,8 +237,9 @@ Rakefile: treat it as running the repo's code.
 ## Top-level flags
 
 - `bin/ops` / `bin/ops --help` / `bin/ops -T` — list all commands
-- `bin/ops <cmd> --help` (or `-h`, or `help`) — per-command help: the task's
-  `desc` usage and description, then its options
+- `bin/ops help <cmd>` / `bin/ops <cmd> --help` (or `-h`) — per-command help:
+  usage, description, arguments and options. `--help` works anywhere on the
+  line, up to a bare `--`.
 
 ## Development
 

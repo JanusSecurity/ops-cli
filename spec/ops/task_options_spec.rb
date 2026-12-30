@@ -134,6 +134,95 @@ RSpec.describe Ops::TaskOptions do
     end
   end
 
+  describe "#argument" do
+    def options_for(*argv, command: "seal")
+      described_class.new(argv, command: command).tap { |o| yield o }
+    end
+
+    def seal(*argv)
+      options_for(*argv) do |o|
+        o.argument :tenant, desc: "Tenant name"
+        o.argument :key, many: true, desc: "Key names"
+        o.option :dry_run, type: :boolean, default: false
+      end
+    end
+
+    it "makes each argument a method, leaving flags out" do
+      opts = seal("demo", "--dry-run", "A", "B")
+      expect([opts.tenant, opts.key, opts.dry_run]).to eq(["demo", ["A", "B"], true])
+      expect(opts.positional).to eq(["demo", "A", "B"])
+      expect(opts.respond_to?(:tenant)).to be true
+    end
+
+    it "refuses a missing or blank required argument, by name" do
+      expect { seal.parsed.options }.to raise_error(Ops::UsageError, "TENANT is required")
+      expect { seal("").parsed.options }.to raise_error(Ops::UsageError, "TENANT is required")
+      expect { seal("demo").parsed.options }.to raise_error(Ops::UsageError, "KEY is required")
+    end
+
+    it "refuses extra arguments once any is declared" do
+      opts = options_for("demo", "oops") { |o| o.argument :tenant }
+      expect { opts.tenant }.to raise_error(Ops::UsageError, "unexpected argument: oops")
+    end
+
+    it "accepts any arguments when none is declared" do
+      expect(options_for("a", "b") { nil }.positional).to eq(["a", "b"])
+    end
+
+    it "falls back to the default, nil or an empty list when left out" do
+      opts = options_for do |o|
+        o.argument :tag, default: "latest"
+        o.argument :region, optional: true
+        o.argument :key, optional: true, many: true
+      end
+      expect([opts.tag, opts.region, opts.key]).to eq(["latest", nil, []])
+    end
+
+    it "converts numeric arguments and options, naming the one that isn't a number" do
+      declare = lambda do |o|
+        o.argument :count, type: :numeric
+        o.option :wait_for, type: :numeric
+      end
+      good = options_for("3", "--wait-for=5", &declare)
+      expect([good.count, good.wait_for]).to eq([3, 5])
+      expect { options_for("x", &declare).count }
+        .to raise_error(Ops::UsageError, 'COUNT must be a whole number, not "x"')
+      expect { options_for("3", "--wait-for=x", &declare).count }
+        .to raise_error(Ops::UsageError, '--wait-for must be a whole number, not "x"')
+    end
+
+    it "raises for declarations that can't work" do
+      after_optional = -> (o) { o.argument(:a, optional: true).argument(:b) }
+      after_many = -> (o) { o.argument(:a, many: true).argument(:b) }
+      twice = -> (o) { o.argument(:a).argument(:a) }
+      option_too = -> (o) { o.argument(:a).option(:a) }
+      argument_too = -> (o) { o.option(:a).argument(:a) }
+      reserved = -> (o) { o.argument(:usage) }
+      [after_optional, after_many, twice, option_too, argument_too, reserved].each do |declare|
+        expect { options_for(&declare) }.to raise_error(ArgumentError)
+      end
+    end
+
+    it "builds the usage line, and lists the arguments in help" do
+      expect(seal.usage).to eq("seal TENANT KEY [KEY...] [options]")
+      expect(seal.help_text).to include("Arguments:\n  TENANT  Tenant name\n  KEY     Key names\n")
+    end
+
+    it "shows optional arguments in brackets" do
+      opts = options_for do |o|
+        o.argument :tag, default: "latest"
+        o.argument :key, optional: true, many: true
+      end
+      expect(opts.usage).to eq("seal [TAG] [KEY [KEY...]]")
+    end
+
+    it "keeps a usage line written by hand" do
+      opts = seal
+      opts.usage = "seal IT"
+      expect(opts.usage).to eq("seal IT")
+    end
+  end
+
   describe "reserved option names" do
     Ops::TaskOptions::RESERVED_NAMES.each do |reserved|
       it "raises when declaring an option named :#{reserved}" do
